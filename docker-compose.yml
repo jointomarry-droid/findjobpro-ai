@@ -1,0 +1,61 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: findjobpro-postgres
+    restart: unless-stopped
+    ports:
+      - '5433:5432'
+    environment:
+      POSTGRES_DB: findjobpro
+      POSTGRES_USER: findjobpro
+      POSTGRES_PASSWORD: findjobpro_secret_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U findjobpro']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PocketBase (Auth + Realtime + Files)
+  pocketbase:
+    image: pocketbase/pocketbase:latest
+    container_name: findjobpro-pocketbase
+    restart: unless-stopped
+    ports:
+      - '8090:8090'
+    volumes:
+      - pocketbase_data:/pb/pb_data
+      - pocketbase_public:/pb/pb_public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', '/pb/pocketbase', 'health']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis (Caching + Rate Limiting)
+  redis:
+    image: redis:7-alpine
+    container_name: findjobpro-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  pocketbase_data:
+  pocketbase_public:
+  redis_data:

@@ -1,0 +1,283 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  name             String?
+  avatarUrl        String?   @map("avatar_url")
+  passwordHash     String?   @map("password_hash")
+  role             UserRole  @default(JOB_SEEKER)
+  emailVerified    Boolean   @default(false) @map("email_verified")
+  twoFactorEnabled Boolean   @default(false) @map("two_factor_enabled")
+  preferredLanguage String   @default("en") @map("preferred_language")
+  preferredCurrency String   @default("USD") @map("preferred_currency")
+  timezone         String    @default("UTC")
+  themePreference  Json?     @map("theme_preference")
+  aiProviderPreference Json? @map("ai_provider_preference")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  resumes          Resume[]
+  applications     Application[]
+  savedJobs        SavedJob[]
+  aiHistory        AIHistory[]
+  subscription     Subscription?
+  messages         Message[]         @relation("sender")
+  receivedMessages Message[]         @relation("receiver")
+  companyMemberships CompanyMember[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  GUEST
+  JOB_SEEKER
+  EMPLOYER
+  RECRUITER
+  HR_MANAGER
+  ADMIN
+  SUPER_ADMIN
+}
+
+model Company {
+  id               String    @id @default(uuid())
+  name             String
+  slug             String    @unique
+  description      String?
+  logoUrl          String?   @map("logo_url")
+  coverUrl         String?   @map("cover_url")
+  website          String?
+  industry         String?
+  companySize      String?   @map("company_size")
+  foundedYear      Int?      @map("founded_year")
+  headquartersCountry String? @map("headquarters_country")
+  headquartersCity String?   @map("headquarters_city")
+  verified         Boolean   @default(false)
+  featured         Boolean   @default(false)
+  rating           Decimal?  @db.Decimal(3, 2)
+  reviewCount      Int       @default(0) @map("review_count")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  jobs             Job[]
+  teamMembers      CompanyMember[]
+
+  @@map("companies")
+}
+
+model CompanyMember {
+  id        String  @id @default(uuid())
+  userId    String  @map("user_id")
+  companyId String  @map("company_id")
+  role      String  @default("member")
+  user      User    @relation(fields: [userId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id])
+
+  @@unique([userId, companyId])
+  @@map("company_members")
+}
+
+model Job {
+  id               String    @id @default(uuid())
+  companyId        String    @map("company_id")
+  title            String
+  slug             String    @unique
+  description      String?
+  requirements     String?
+  responsibilities String?
+  benefits         String?
+  jobType          JobType   @map("job_type")
+  experienceLevel  ExperienceLevel @map("experience_level")
+  remoteType       RemoteType @map("remote_type")
+  salaryMin        Decimal?  @map("salary_min") @db.Decimal(12, 2)
+  salaryMax        Decimal?  @map("salary_max") @db.Decimal(12, 2)
+  salaryCurrency   String    @default("USD") @map("salary_currency")
+  salaryPeriod     String    @default("yearly") @map("salary_period")
+  country          String?
+  city             String?
+  latitude         Decimal?  @db.Decimal(10, 8)
+  longitude        Decimal?  @db.Decimal(11, 8)
+  skillsRequired   String[]  @map("skills_required")
+  aiMatchEnabled   Boolean   @default(true) @map("ai_match_enabled")
+  visaSponsorship  Boolean   @default(false) @map("visa_sponsorship")
+  relocationSupport Boolean  @default(false) @map("relocation_support")
+  status           JobStatus @default(ACTIVE)
+  expiresAt        DateTime? @map("expires_at")
+  views            Int       @default(0)
+  applicationsCount Int      @default(0) @map("applications_count")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  company          Company   @relation(fields: [companyId], references: [id])
+  applications     Application[]
+  savedJobs        SavedJob[]
+
+  @@map("jobs")
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  FREELANCE
+}
+
+enum ExperienceLevel {
+  ENTRY
+  MID
+  SENIOR
+  LEAD
+  EXECUTIVE
+}
+
+enum RemoteType {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+enum JobStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  CLOSED
+  EXPIRED
+}
+
+model Resume {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  title       String?
+  content     Json?
+  atsScore    Decimal? @map("ats_score") @db.Decimal(5, 2)
+  aiOptimized Boolean  @default(false) @map("ai_optimized")
+  version     Int      @default(1)
+  templateId  String?  @map("template_id")
+  fileUrl     String?  @map("file_url")
+  parsedData  Json?    @map("parsed_data")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id])
+  applications Application[]
+
+  @@map("resumes")
+}
+
+model Application {
+  id           String          @id @default(uuid())
+  jobId        String          @map("job_id")
+  userId       String          @map("user_id")
+  resumeId     String?         @map("resume_id")
+  coverLetter  String?         @map("cover_letter")
+  status       ApplicationStatus @default(SUBMITTED)
+  aiMatchScore Decimal?        @map("ai_match_score") @db.Decimal(5, 2)
+  aiAnalysis   Json?           @map("ai_analysis")
+  notes        String?
+  appliedAt    DateTime        @default(now()) @map("applied_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  job          Job             @relation(fields: [jobId], references: [id])
+  user         User            @relation(fields: [userId], references: [id])
+  resume       Resume?         @relation(fields: [resumeId], references: [id])
+
+  @@map("applications")
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  REVIEWED
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  INTERVIEWED
+  OFFERED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+model SavedJob {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  jobId     String   @map("job_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+  job  Job  @relation(fields: [jobId], references: [id])
+
+  @@unique([userId, jobId])
+  @@map("saved_jobs")
+}
+
+model AIHistory {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  featureType String   @map("feature_type")
+  provider    String
+  model       String
+  prompt      String?
+  response    String?
+  tokensUsed  Int      @map("tokens_used")
+  cost        Decimal? @db.Decimal(10, 6)
+  rating      Int?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("ai_history")
+}
+
+model Subscription {
+  id                    String   @id @default(uuid())
+  userId                String   @unique @map("user_id")
+  planName              String   @map("plan_name")
+  planType              PlanType @default(FREE)
+  status                SubscriptionStatus @default(ACTIVE)
+  aiCreditsRemaining    Int      @map("ai_credits_remaining")
+  aiCreditsTotal        Int      @map("ai_credits_total")
+  stripeSubscriptionId  String?  @map("stripe_subscription_id")
+  paypalSubscriptionId  String?  @map("paypal_subscription_id")
+  currentPeriodStart    DateTime @map("current_period_start")
+  currentPeriodEnd      DateTime @map("current_period_end")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("subscriptions")
+}
+
+enum PlanType {
+  FREE
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+  TRIAL
+}
+
+model Message {
+  id         String   @id @default(uuid())
+  senderId   String   @map("sender_id")
+  receiverId String   @map("receiver_id")
+  content    String
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  sender   User @relation("sender", fields: [senderId], references: [id])
+  receiver User @relation("receiver", fields: [receiverId], references: [id])
+
+  @@map("messages")
+}
