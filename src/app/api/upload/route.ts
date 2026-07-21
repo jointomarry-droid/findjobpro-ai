@@ -4,11 +4,11 @@ import { requireAuth } from '@/lib/auth'
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
 
-const ALLOWED_TYPES = {
+const ALLOWED_TYPES: Record<string, string[]> = {
   resume: ['application/pdf'],
   avatar: ['image/jpeg', 'image/png', 'image/webp'],
   'company-logo': ['image/jpeg', 'image/png', 'image/webp'],
-} as const
+}
 
 type UploadType = keyof typeof ALLOWED_TYPES
 
