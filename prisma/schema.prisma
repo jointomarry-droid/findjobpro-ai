@@ -32,6 +32,11 @@ model User {
   messages         Message[]         @relation("sender")
   receivedMessages Message[]         @relation("receiver")
   companyMemberships CompanyMember[]
+  notifications    Notification[]
+  reviews          Review[]
+  auditLogs        AuditLog[]
+  blogPosts        BlogPost[]
+  userSkills       UserSkill[]
 
   @@map("users")
 }
@@ -68,6 +73,7 @@ model Company {
 
   jobs             Job[]
   teamMembers      CompanyMember[]
+  reviews          Review[]
 
   @@map("companies")
 }
@@ -87,6 +93,7 @@ model CompanyMember {
 model Job {
   id               String    @id @default(uuid())
   companyId        String    @map("company_id")
+  categoryId       String?   @map("category_id")
   title            String
   slug             String    @unique
   description      String?
@@ -116,8 +123,10 @@ model Job {
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
   company          Company   @relation(fields: [companyId], references: [id])
+  category         Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   applications     Application[]
   savedJobs        SavedJob[]
+  jobSkills        JobSkill[]
 
   @@map("jobs")
 }
@@ -280,4 +289,129 @@ model Message {
   receiver User @relation("receiver", fields: [receiverId], references: [id])
 
   @@map("messages")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  title     String
+  message   String
+  type      String   @default("info")
+  read      Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model Category {
+  id          String     @id @default(uuid())
+  name        String
+  slug        String     @unique
+  description String?
+  parentId    String?    @map("parent_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryTree")
+  jobs     Job[]
+
+  @@map("categories")
+}
+
+model Skill {
+  id       String @id @default(uuid())
+  name     String @unique
+  slug     String @unique
+  category String?
+
+  userSkills UserSkill[]
+  jobSkills  JobSkill[]
+
+  @@map("skills")
+}
+
+model UserSkill {
+  id               String  @id @default(uuid())
+  userId           String  @map("user_id")
+  skillId          String  @map("skill_id")
+  proficiencyLevel String  @default("beginner") @map("proficiency_level")
+  yearsExperience  Int?    @map("years_experience")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skillId])
+  @@map("user_skills")
+}
+
+model JobSkill {
+  id             String  @id @default(uuid())
+  jobId          String  @map("job_id")
+  skillId        String  @map("skill_id")
+  required       Boolean @default(false)
+  minProficiency String? @map("min_proficiency")
+
+  job   Job   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, skillId])
+  @@map("job_skills")
+}
+
+model Review {
+  id               String   @id @default(uuid())
+  companyId        String   @map("company_id")
+  userId           String   @map("user_id")
+  rating           Decimal  @db.Decimal(3, 2)
+  title            String
+  content          String?
+  pros             String?
+  cons             String?
+  employmentStatus String?  @map("employment_status")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  oldData    Json?    @map("old_data")
+  newData    Json?    @map("new_data")
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
+
+model BlogPost {
+  id        String   @id @default(uuid())
+  title     String
+  slug      String   @unique
+  content   String
+  excerpt   String?
+  coverUrl  String?  @map("cover_url")
+  authorId  String   @map("author_id")
+  published Boolean  @default(false)
+  tags      String[]
+  views     Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("blog_posts")
 }

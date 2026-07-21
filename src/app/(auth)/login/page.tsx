@@ -1,10 +1,20 @@
 'use client'
 
 import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/components/providers'
+
+const loginSchema = z.object({
+  email: z.string().email('Please enter a valid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+})
+
+type LoginFormData = z.infer<typeof loginSchema>
 
 const providers = [
   { name: 'Google', emoji: '🔴', color: 'bg-red-500' },
@@ -14,27 +24,36 @@ const providers = [
 ]
 
 export default function LoginPage() {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
+  const [serverError, setServerError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  
+  const [showPassword, setShowPassword] = useState(false)
+
   const { login } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
   const redirect = searchParams.get('redirect') || '/dashboard'
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<LoginFormData>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: {
+      email: '',
+      password: '',
+    },
+  })
+
+  const onSubmit = async (data: LoginFormData) => {
+    setServerError('')
     setIsLoading(true)
 
     try {
-      await login(email, password)
+      await login(data.email, data.password)
       router.push(redirect)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed. Please try again.')
+      setServerError(err instanceof Error ? err.message : 'Login failed. Please try again.')
     } finally {
       setIsLoading(false)
     }
@@ -67,10 +86,10 @@ export default function LoginPage() {
             Sign in to continue your career journey
           </p>
 
-          {/* Error Message */}
-          {error && (
+          {/* Server Error Message */}
+          {serverError && (
             <div className="mb-4 p-3 rounded-xl bg-error/10 border border-error/20 text-error text-sm">
-              {error}
+              {serverError}
             </div>
           )}
 
@@ -99,22 +118,24 @@ export default function LoginPage() {
           </div>
 
           {/* Email Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-text mb-2">
                 Email Address
               </label>
               <input
                 type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                {...register('email')}
                 placeholder="you@example.com"
-                required
-                className="w-full px-4 py-3 rounded-xl border border-border 
-                           bg-surface text-text placeholder:text-text-secondary
+                className={`w-full px-4 py-3 rounded-xl border bg-surface text-text placeholder:text-text-secondary
                            focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
-                           transition-all duration-200"
+                           transition-all duration-200 ${
+                             errors.email ? 'border-error' : 'border-border'
+                           }`}
               />
+              {errors.email && (
+                <p className="mt-1 text-sm text-error">{errors.email.message}</p>
+              )}
             </div>
 
             <div>
@@ -124,14 +145,13 @@ export default function LoginPage() {
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  {...register('password')}
                   placeholder="Enter your password"
-                  required
-                  className="w-full px-4 py-3 rounded-xl border border-border 
-                             bg-surface text-text placeholder:text-text-secondary
+                  className={`w-full px-4 py-3 rounded-xl border bg-surface text-text placeholder:text-text-secondary
                              focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
-                             transition-all duration-200"
+                             transition-all duration-200 ${
+                               errors.password ? 'border-error' : 'border-border'
+                             }`}
                 />
                 <button
                   type="button"
@@ -142,6 +162,9 @@ export default function LoginPage() {
                   {showPassword ? '🙈' : '👁'}
                 </button>
               </div>
+              {errors.password && (
+                <p className="mt-1 text-sm text-error">{errors.password.message}</p>
+              )}
             </div>
 
             <div className="flex items-center justify-between">
@@ -165,9 +188,19 @@ export default function LoginPage() {
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               disabled={isLoading}
-              className="w-full btn-gradient py-3 rounded-xl font-semibold text-lg disabled:opacity-50"
+              className="w-full btn-gradient py-3 rounded-xl font-semibold text-lg disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              {isLoading ? 'Signing in...' : 'Sign In'}
+              {isLoading ? (
+                <>
+                  <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                  </svg>
+                  Signing in...
+                </>
+              ) : (
+                'Sign In'
+              )}
             </motion.button>
           </form>
 

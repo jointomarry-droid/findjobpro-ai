@@ -1,10 +1,27 @@
 'use client'
 
 import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/providers'
+
+const registerSchema = z.object({
+  name: z.string().min(2, 'Name must be at least 2 characters'),
+  email: z.string().email('Please enter a valid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  confirmPassword: z.string(),
+  role: z.enum(['jobseeker', 'employer', 'recruiter']),
+  agreedToTerms: z.literal(true, { message: 'You must agree to the Terms of Service' }),
+}).refine((data) => data.password === data.confirmPassword, {
+  message: 'Passwords do not match',
+  path: ['confirmPassword'],
+})
+
+type RegisterFormData = z.infer<typeof registerSchema>
 
 const roles = [
   { id: 'jobseeker', label: 'Job Seeker', emoji: '🔍', description: 'Find your dream job' },
@@ -13,46 +30,53 @@ const roles = [
 ]
 
 export default function RegisterPage() {
-  const [selectedRole, setSelectedRole] = useState('jobseeker')
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-  })
-  const [error, setError] = useState('')
+  const [serverError, setServerError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [agreedToTerms, setAgreedToTerms] = useState(false)
 
-  const { register } = useAuth()
+  const { register: authRegister } = useAuth()
   const router = useRouter()
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
+  const {
+    register,
+    handleSubmit,
+    watch,
+    setValue,
+    formState: { errors },
+  } = useForm<RegisterFormData>({
+    resolver: zodResolver(registerSchema),
+    defaultValues: {
+      name: '',
+      email: '',
+      password: '',
+      confirmPassword: '',
+      role: 'jobseeker',
+      agreedToTerms: false as unknown as true,
+    },
+  })
 
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match')
-      return
-    }
+  const watchedRole = watch('role')
 
-    if (!agreedToTerms) {
-      setError('Please agree to the Terms of Service and Privacy Policy')
-      return
-    }
-
+  const onSubmit = async (data: RegisterFormData) => {
+    setServerError('')
     setIsLoading(true)
 
     try {
-      await register({
-        email: formData.email,
-        password: formData.password,
-        name: formData.name,
-        role: selectedRole,
+      // Map lowercase roles to uppercase for API
+      const roleMap: Record<string, string> = {
+        jobseeker: 'JOB_SEEKER',
+        employer: 'EMPLOYER',
+        recruiter: 'RECRUITER',
+      }
+      
+      await authRegister({
+        email: data.email,
+        password: data.password,
+        name: data.name,
+        role: roleMap[data.role] || data.role,
       })
       router.push('/dashboard')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed. Please try again.')
+      setServerError(err instanceof Error ? err.message : 'Registration failed. Please try again.')
     } finally {
       setIsLoading(false)
     }
@@ -122,10 +146,10 @@ export default function RegisterPage() {
             Get started for free. No credit card required.
           </p>
 
-          {/* Error Message */}
-          {error && (
+          {/* Server Error Message */}
+          {serverError && (
             <div className="mb-4 p-3 rounded-xl bg-error/10 border border-error/20 text-error text-sm">
-              {error}
+              {serverError}
             </div>
           )}
 
@@ -140,9 +164,10 @@ export default function RegisterPage() {
                   key={role.id}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={() => setSelectedRole(role.id)}
+                  type="button"
+                  onClick={() => setValue('role', role.id as 'jobseeker' | 'employer' | 'recruiter', { shouldValidate: true })}
                   className={`p-4 rounded-xl border-2 transition-all duration-200 text-center
-                    ${selectedRole === role.id
+                    ${watchedRole === role.id
                       ? 'border-primary bg-primary/10'
                       : 'border-border hover:border-primary/30 bg-surface'}`}
                 >
@@ -151,25 +176,29 @@ export default function RegisterPage() {
                 </motion.button>
               ))}
             </div>
+            {errors.role && (
+              <p className="mt-1 text-sm text-error">{errors.role.message}</p>
+            )}
           </div>
 
           {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-text mb-2">
                 Full Name
               </label>
               <input
                 type="text"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                {...register('name')}
                 placeholder="John Doe"
-                required
                 className="w-full px-4 py-3 rounded-xl border border-border 
                            bg-surface text-text placeholder:text-text-secondary
                            focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
                            transition-all duration-200"
               />
+              {errors.name && (
+                <p className="mt-1 text-sm text-error">{errors.name.message}</p>
+              )}
             </div>
 
             <div>
@@ -178,15 +207,16 @@ export default function RegisterPage() {
               </label>
               <input
                 type="email"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                {...register('email')}
                 placeholder="you@example.com"
-                required
                 className="w-full px-4 py-3 rounded-xl border border-border 
                            bg-surface text-text placeholder:text-text-secondary
                            focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
                            transition-all duration-200"
               />
+              {errors.email && (
+                <p className="mt-1 text-sm text-error">{errors.email.message}</p>
+              )}
             </div>
 
             <div>
@@ -195,16 +225,16 @@ export default function RegisterPage() {
               </label>
               <input
                 type="password"
-                value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                {...register('password')}
                 placeholder="Create a strong password"
-                required
-                minLength={8}
                 className="w-full px-4 py-3 rounded-xl border border-border 
                            bg-surface text-text placeholder:text-text-secondary
                            focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
                            transition-all duration-200"
               />
+              {errors.password && (
+                <p className="mt-1 text-sm text-error">{errors.password.message}</p>
+              )}
             </div>
 
             <div>
@@ -213,23 +243,22 @@ export default function RegisterPage() {
               </label>
               <input
                 type="password"
-                value={formData.confirmPassword}
-                onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
+                {...register('confirmPassword')}
                 placeholder="Confirm your password"
-                required
-                minLength={8}
                 className="w-full px-4 py-3 rounded-xl border border-border 
                            bg-surface text-text placeholder:text-text-secondary
                            focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary
                            transition-all duration-200"
               />
+              {errors.confirmPassword && (
+                <p className="mt-1 text-sm text-error">{errors.confirmPassword.message}</p>
+              )}
             </div>
 
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
-                checked={agreedToTerms}
-                onChange={(e) => setAgreedToTerms(e.target.checked)}
+                {...register('agreedToTerms')}
                 className="w-4 h-4 mt-1 rounded border-border text-primary focus:ring-primary"
               />
               <span className="text-sm text-text-secondary">
@@ -243,6 +272,9 @@ export default function RegisterPage() {
                 </Link>
               </span>
             </label>
+            {errors.agreedToTerms && (
+              <p className="text-sm text-error">{errors.agreedToTerms.message}</p>
+            )}
 
             <motion.button
               type="submit"

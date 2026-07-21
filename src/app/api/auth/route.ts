@@ -1,113 +1,141 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/db'
-import { hashPassword, comparePassword, signToken, getUserFromToken } from '@/lib/jwt'
+import { z } from 'zod'
 
-// POST /api/auth/login
+const loginSchema = z.object({
+  email: z.string().email('Invalid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+})
+
+const registerSchema = z.object({
+  email: z.string().email('Invalid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  name: z.string().min(2, 'Name must be at least 2 characters'),
+  role: z.enum(['JOB_SEEKER', 'EMPLOYER', 'RECRUITER']).default('JOB_SEEKER'),
+})
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export async function GET(_request: NextRequest) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error || !user) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+  }
+
+  const profile = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      role: true,
+      avatarUrl: true,
+    },
+  })
+
+  if (!profile) {
+    return NextResponse.json({ error: 'User profile not found' }, { status: 404 })
+  }
+
+  return NextResponse.json({ user: profile })
+}
+
 export async function POST(request: NextRequest) {
   const body = await request.json()
   const { action } = body
 
   if (action === 'login') {
-    const { email, password } = body
-
-    if (!email || !password) {
+    const result = loginSchema.safeParse(body)
+    if (!result.success) {
       return NextResponse.json(
-        { error: 'Email and password are required' },
+        { error: result.error.issues[0].message },
         { status: 400 }
       )
     }
 
-    try {
-      const user = await prisma.user.findUnique({
-        where: { email },
-      })
+    const { email, password } = result.data
+    const supabase = await createClient()
 
-      if (!user || !user.passwordHash) {
-        return NextResponse.json(
-          { error: 'Invalid credentials' },
-          { status: 401 }
-        )
-      }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    })
 
-      const isValid = await comparePassword(password, user.passwordHash)
-      if (!isValid) {
-        return NextResponse.json(
-          { error: 'Invalid credentials' },
-          { status: 401 }
-        )
-      }
-
-      const token = signToken({
-        userId: user.id,
-        email: user.email,
-        role: user.role,
-      })
-      
-      const response = NextResponse.json({
-        success: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          avatarUrl: user.avatarUrl,
-        },
-      })
-
-      response.cookies.set('auth_token', token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        maxAge: 60 * 60 * 24 * 7,
-        path: '/',
-      })
-
-      return response
-    } catch (error) {
-      console.error('Login error:', error)
+    if (error) {
       return NextResponse.json(
-        { error: 'Login failed' },
-        { status: 500 }
+        { error: error.message },
+        { status: 401 }
       )
     }
+
+    const profile = await prisma.user.findUnique({
+      where: { id: data.user.id },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatarUrl: true,
+      },
+    })
+
+    return NextResponse.json({
+      success: true,
+      user: profile,
+    })
   }
 
   if (action === 'register') {
-    const { email, password, name, role } = body
-
-    if (!email || !password || !name) {
+    const result = registerSchema.safeParse(body)
+    if (!result.success) {
       return NextResponse.json(
-        { error: 'Email, password, and name are required' },
+        { error: result.error.issues[0].message },
         { status: 400 }
       )
     }
 
-    try {
-      const existingUser = await prisma.user.findUnique({
-        where: { email },
-      })
+    const { email, password, name, role } = result.data
+    const supabase = await createClient()
 
-      if (existingUser) {
-        return NextResponse.json(
-          { error: 'Email already registered' },
-          { status: 400 }
-        )
-      }
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { name, role },
+      },
+    })
 
-      const passwordHash = await hashPassword(password)
+    if (error) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 400 }
+      )
+    }
 
-      const newUser = await prisma.user.create({
-        data: {
+    if (data.user) {
+      await prisma.user.upsert({
+        where: { id: data.user.id },
+        create: {
+          id: data.user.id,
           email,
-          passwordHash,
           name,
-          role: role?.toUpperCase() || 'JOB_SEEKER',
+          role: role as 'JOB_SEEKER' | 'EMPLOYER' | 'RECRUITER',
+        },
+        update: {
+          name,
+          role: role as 'JOB_SEEKER' | 'EMPLOYER' | 'RECRUITER',
         },
       })
 
       await prisma.subscription.create({
         data: {
-          userId: newUser.id,
+          userId: data.user.id,
           planName: 'Free',
           planType: 'FREE',
           status: 'ACTIVE',
@@ -117,80 +145,27 @@ export async function POST(request: NextRequest) {
           currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         },
       })
-
-      const token = signToken({
-        userId: newUser.id,
-        email: newUser.email,
-        role: newUser.role,
-      })
-
-      const response = NextResponse.json({
-        success: true,
-        user: {
-          id: newUser.id,
-          email: newUser.email,
-          name: newUser.name,
-          role: newUser.role,
-        },
-      }, { status: 201 })
-
-      response.cookies.set('auth_token', token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        maxAge: 60 * 60 * 24 * 7,
-        path: '/',
-      })
-
-      return response
-    } catch (error) {
-      console.error('Registration error:', error)
-      return NextResponse.json(
-        { error: 'Registration failed' },
-        { status: 500 }
-      )
     }
+
+    return NextResponse.json({
+      success: true,
+      user: data.user ? {
+        id: data.user.id,
+        email: data.user.email,
+        name,
+        role,
+      } : null,
+    }, { status: 201 })
   }
 
   if (action === 'logout') {
-    const response = NextResponse.json({ success: true })
-    response.cookies.delete('auth_token')
-    return response
+    const supabase = await createClient()
+    await supabase.auth.signOut()
+    return NextResponse.json({ success: true })
   }
 
   return NextResponse.json(
     { error: 'Invalid action' },
     { status: 400 }
   )
-}
-
-// GET /api/auth/me - Get current user
-export async function GET(request: NextRequest) {
-  const token = request.cookies.get('auth_token')?.value
-
-  if (!token) {
-    return NextResponse.json(
-      { error: 'Not authenticated' },
-      { status: 401 }
-    )
-  }
-
-  try {
-    const user = await getUserFromToken(token)
-
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Invalid token' },
-        { status: 401 }
-      )
-    }
-
-    return NextResponse.json({ user })
-  } catch (error) {
-    console.error('Auth error:', error)
-    return NextResponse.json(
-      { error: 'Auth failed' },
-      { status: 500 }
-    )
-  }
 }

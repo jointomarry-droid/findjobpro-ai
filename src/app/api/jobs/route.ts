@@ -1,51 +1,73 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { checkRateLimit, getRateLimitHeaders } from '@/lib/rate-limit'
-import { requireAuth, requireEmployer } from '@/lib/auth'
+import { Prisma, JobType, RemoteType, ExperienceLevel } from '@prisma/client'
 import { prisma } from '@/lib/db'
+import { getAuthUser } from '@/lib/auth'
+import { z } from 'zod'
 
-// GET /api/jobs - Get all jobs with filtering
+const createJobSchema = z.object({
+  title: z.string().min(1, 'Job title is required'),
+  description: z.string().min(10, 'Description must be at least 10 characters'),
+  requirements: z.string().optional(),
+  responsibilities: z.string().optional(),
+  benefits: z.string().optional(),
+  jobType: z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP', 'FREELANCE']),
+  experienceLevel: z.enum(['ENTRY', 'MID', 'SENIOR', 'LEAD', 'EXECUTIVE']).default('MID'),
+  remoteType: z.enum(['REMOTE', 'HYBRID', 'ONSITE']).default('ONSITE'),
+  salaryMin: z.number().positive().optional(),
+  salaryMax: z.number().positive().optional(),
+  salaryCurrency: z.string().default('USD'),
+  salaryPeriod: z.string().default('yearly'),
+  country: z.string().optional(),
+  city: z.string().optional(),
+  skillsRequired: z.array(z.string()).default([]),
+  visaSponsorship: z.boolean().default(false),
+  relocationSupport: z.boolean().default(false),
+  companyId: z.string().uuid('Invalid company ID'),
+})
+
+// GET /api/jobs - List jobs with filters and pagination
 export async function GET(request: NextRequest) {
-  const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-request-id') || 'anonymous'
-  const rateLimit = checkRateLimit(`jobs:GET:${ip}`, { windowMs: 60000, maxRequests: 100 })
-  
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: 'Too many requests' },
-      { status: 429, headers: getRateLimitHeaders(`jobs:GET:${ip}`) }
-    )
-  }
-
   const searchParams = request.nextUrl.searchParams
-  const query = searchParams.get('search') || searchParams.get('q') || ''
-  const location = searchParams.get('location') || ''
+  const search = searchParams.get('search') || searchParams.get('q') || ''
   const type = searchParams.get('type') || 'all'
+  const remote = searchParams.get('remote') || 'all'
+  const experience = searchParams.get('experience') || 'all'
+  const minSalary = searchParams.get('minSalary')
+  const maxSalary = searchParams.get('maxSalary')
   const page = parseInt(searchParams.get('page') || '1')
-  const limit = parseInt(searchParams.get('limit') || '10')
+  const limit = parseInt(searchParams.get('limit') || '20')
   const skip = (page - 1) * limit
 
   try {
-    const where: any = {
+    const where: Prisma.JobWhereInput = {
       status: 'ACTIVE',
     }
 
-    if (query) {
+    if (search) {
       where.OR = [
-        { title: { contains: query, mode: 'insensitive' } },
-        { company: { name: { contains: query, mode: 'insensitive' } } },
-        { skillsRequired: { hasSome: [query] } },
-      ]
-    }
-
-    if (location) {
-      where.OR = [
-        ...(where.OR || []),
-        { city: { contains: location, mode: 'insensitive' } },
-        { country: { contains: location, mode: 'insensitive' } },
+        { title: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
       ]
     }
 
     if (type !== 'all') {
-      where.jobType = type.toUpperCase()
+      where.jobType = type.toUpperCase() as JobType
+    }
+
+    if (remote !== 'all') {
+      where.remoteType = remote.toUpperCase() as RemoteType
+    }
+
+    if (experience !== 'all') {
+      where.experienceLevel = experience.toUpperCase() as ExperienceLevel
+    }
+
+    if (minSalary) {
+      where.salaryMax = { gte: parseFloat(minSalary) }
+    }
+
+    if (maxSalary) {
+      where.salaryMin = { lte: parseFloat(maxSalary) }
     }
 
     const [jobs, total] = await Promise.all([
@@ -76,8 +98,6 @@ export async function GET(request: NextRequest) {
         total,
         pages: Math.ceil(total / limit),
       },
-    }, {
-      headers: getRateLimitHeaders(`jobs:GET:${ip}`),
     })
   } catch (error) {
     console.error('Get jobs error:', error)
@@ -88,78 +108,87 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/jobs - Create a new job (requires employer auth)
+// POST /api/jobs - Create a new job (employer only)
 export async function POST(request: NextRequest) {
-  const user = await requireEmployer(request)
-  if (user instanceof NextResponse) return user
+  const user = await getAuthUser(request)
 
-  const ip = request.headers.get('x-forwarded-for') || 'anonymous'
-  const rateLimit = checkRateLimit(`jobs:POST:${ip}`, { windowMs: 60000, maxRequests: 10 })
-  
-  if (!rateLimit.allowed) {
+  if (!user) {
     return NextResponse.json(
-      { error: 'Too many requests' },
-      { status: 429, headers: getRateLimitHeaders(`jobs:POST:${ip}`) }
+      { error: 'Authentication required' },
+      { status: 401 }
+    )
+  }
+
+  if (user.role !== 'EMPLOYER' && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+    return NextResponse.json(
+      { error: 'Employer access required' },
+      { status: 403 }
     )
   }
 
   try {
     const body = await request.json()
-    const {
-      title,
-      description,
-      requirements,
-      responsibilities,
-      benefits,
-      jobType,
-      experienceLevel,
-      remoteType,
-      salaryMin,
-      salaryMax,
-      salaryCurrency,
-      salaryPeriod,
-      country,
-      city,
-      skillsRequired,
-      visaSponsorship,
-      relocationSupport,
-      companyId,
-    } = body
-    
-    if (!title || !description || !jobType || !companyId) {
+    const validationResult = createJobSchema.safeParse(body)
+
+    if (!validationResult.success) {
+      const errors = validationResult.error.flatten().fieldErrors
       return NextResponse.json(
-        { error: 'Title, description, jobType, and companyId are required' },
+        { error: 'Validation failed', details: errors },
         { status: 400 }
       )
     }
 
-    // Generate slug from title
-    const slug = title
+    const data = validationResult.data
+
+    const company = await prisma.company.findUnique({
+      where: { id: data.companyId },
+      include: { teamMembers: true },
+    })
+
+    if (!company) {
+      return NextResponse.json(
+        { error: 'Company not found' },
+        { status: 400 }
+      )
+    }
+
+    const isOwner = company.teamMembers.some(
+      (member) => member.userId === user.id && (member.role === 'owner' || member.role === 'admin')
+    )
+
+    if (!isOwner && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+      return NextResponse.json(
+        { error: 'You are not authorized to create jobs for this company' },
+        { status: 403 }
+      )
+    }
+
+    const slug = data.title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '')
 
     const newJob = await prisma.job.create({
       data: {
-        title,
+        title: data.title,
         slug: `${slug}-${Date.now()}`,
-        description,
-        requirements,
-        responsibilities,
-        benefits,
-        jobType: jobType.toUpperCase(),
-        experienceLevel: experienceLevel?.toUpperCase() || 'MID',
-        remoteType: remoteType?.toUpperCase() || 'ONSITE',
-        salaryMin: salaryMin ? parseFloat(salaryMin) : null,
-        salaryMax: salaryMax ? parseFloat(salaryMax) : null,
-        salaryCurrency: salaryCurrency || 'USD',
-        salaryPeriod: salaryPeriod || 'yearly',
-        country,
-        city,
-        skillsRequired: skillsRequired || [],
-        visaSponsorship: visaSponsorship || false,
-        relocationSupport: relocationSupport || false,
-        companyId,
+        description: data.description,
+        requirements: data.requirements,
+        responsibilities: data.responsibilities,
+        benefits: data.benefits,
+        jobType: data.jobType,
+        experienceLevel: data.experienceLevel,
+        remoteType: data.remoteType,
+        salaryMin: data.salaryMin,
+        salaryMax: data.salaryMax,
+        salaryCurrency: data.salaryCurrency,
+        salaryPeriod: data.salaryPeriod,
+        country: data.country,
+        city: data.city,
+        skillsRequired: data.skillsRequired,
+        visaSponsorship: data.visaSponsorship,
+        relocationSupport: data.relocationSupport,
+        companyId: data.companyId,
         status: 'ACTIVE',
       },
       include: {
@@ -174,69 +203,11 @@ export async function POST(request: NextRequest) {
       },
     })
 
-    return NextResponse.json(newJob, { 
-      status: 201,
-      headers: getRateLimitHeaders(`jobs:POST:${ip}`),
-    })
+    return NextResponse.json(newJob, { status: 201 })
   } catch (error) {
     console.error('Create job error:', error)
     return NextResponse.json(
       { error: 'Failed to create job' },
-      { status: 500 }
-    )
-  }
-}
-
-// DELETE /api/jobs - Delete a job
-export async function DELETE(request: NextRequest) {
-  const user = await requireEmployer(request)
-  if (user instanceof NextResponse) return user
-
-  const searchParams = request.nextUrl.searchParams
-  const id = searchParams.get('id')
-  
-  if (!id) {
-    return NextResponse.json(
-      { error: 'Job ID is required' },
-      { status: 400 }
-    )
-  }
-
-  try {
-    // Check if the job belongs to the user's company
-    const job = await prisma.job.findUnique({
-      where: { id },
-      include: { company: { include: { teamMembers: true } } },
-    })
-
-    if (!job) {
-      return NextResponse.json(
-        { error: 'Job not found' },
-        { status: 404 }
-      )
-    }
-
-    const isMember = job.company.teamMembers.some(
-      (member) => member.userId === user.id
-    )
-
-    if (!isMember && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
-      return NextResponse.json(
-        { error: 'Unauthorized to delete this job' },
-        { status: 403 }
-      )
-    }
-
-    await prisma.job.delete({ where: { id } })
-
-    return NextResponse.json({ 
-      success: true, 
-      message: 'Job deleted successfully',
-    })
-  } catch (error) {
-    console.error('Delete job error:', error)
-    return NextResponse.json(
-      { error: 'Failed to delete job' },
       { status: 500 }
     )
   }
