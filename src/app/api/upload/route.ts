@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     const type = uploadType as UploadType
     const allowedMimeTypes = ALLOWED_TYPES[type]
 
-    if (!allowedMimeTypes.includes(file.type as typeof allowedMimeTypes[number])) {
+    if (!allowedMimeTypes.includes(file.type)) {
       return NextResponse.json(
         { error: `Invalid file type. Allowed: ${allowedMimeTypes.join(', ')}` },
         { status: 400 }
